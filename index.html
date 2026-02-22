@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+	<html>
+		<head>
+			<title>SpeedTest</title>
+	        <meta charset="utf-8">
+	        <meta name="viewport" content="width=device-width,minimum-scale=1">
+	        <style>
+			.speed-test-container {
+			  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+			  max-width: 500px;
+			  margin: 20px auto;
+			  padding: 20px;
+			  border: 1px solid #ddd;
+			  border-radius: 8px;
+			  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+			}
+
+			label {
+			  display: block;
+			  margin-bottom: 10px;
+			  font-weight: bold;
+			}
+
+			.input-group {
+			  display: flex;
+			  gap: 10px;
+			  margin-bottom: 20px;
+			}
+
+			input[type="url"] {
+			  flex-grow: 1;
+			  padding: 10px;
+			  border: 1px solid #ccc;
+			  border-radius: 4px;
+			}
+
+			button {
+			  padding: 10px 20px;
+			  background-color: #007bff;
+			  color: white;
+			  border: none;
+			  border-radius: 4px;
+			  cursor: pointer;
+			  transition: background 0.3s;
+			}
+
+			button:hover {
+			  background-color: #0056b3;
+			}
+
+			.result-box {
+			  padding: 20px;
+			  border-radius: 6px;
+			  text-align: center;
+			  background-color: #f8f9fa;
+			  border: 1px solid #e9ecef;
+			  min-height: 50px;
+			  transition: all 0.5s ease;
+			  font-weight: 600;
+			}
+
+			.loading {
+			  color: #666;
+			  font-style: italic;
+			}
+	
+			.history-section { margin-top: 30px; }
+
+			table {
+			  width: 100%;
+			  border-collapse: collapse;
+			  margin-top: 10px;
+			  font-size: 0.9em;
+			}
+
+			th, td {
+			  padding: 12px;
+			  text-align: left;
+			  border-bottom: 1px solid #ddd;
+			}
+
+			th { background-color: #f4f4f4; }
+
+			.status-dot {
+			  height: 10px;
+			  width: 10px;
+			  border-radius: 50%;
+			  display: inline-block;
+			  margin-right: 8px;
+			}
+
+			.clear-btn {
+			  margin-top: 15px;
+			  background-color: #6c757d;
+			  font-size: 0.8em;
+			}
+	
+			.history-controls {
+			  display: flex;
+			  gap: 10px;
+			  margin-top: 15px;
+			}
+
+			.export-btn {
+			  background-color: #28a745; /* Grön för export */
+			  flex-grow: 1;
+			}
+
+			.clear-btn {
+			  background-color: #6c757d;
+			  flex-grow: 1;
+			}
+
+			.export-btn:hover { background-color: #218838; }
+			</style>
+		</head>
+		<body>
+		<div class="speed-test-container">
+		    <!-- Input-sektion -->
+		    <label for="urlInput">Analysera webbplatsens hastighet:</label>
+		    <div class="input-group">
+		        <input type="url" id="urlInput" placeholder="https://example.com" required>
+		        <button onclick="checkSpeed()" id="testBtn">Testa nu</button>
+		    </div>
+
+		    <!-- Huvudresultat (Färgkodad box) -->
+		    <div id="renderTID" class="result-box">
+		        Väntar på URL att analysera...
+		    </div>
+
+		    <!-- Historik-sektion -->
+		    <div class="history-section">
+		        <h3>Tidigare tester</h3>
+        
+		        <div class="table-wrapper">
+		            <table id="historyTable">
+		                <thead>
+		                    <tr>
+		                        <th>URL</th>
+		                        <th>Tid (s)</th>
+		                        <th>Status</th>
+		                    </tr>
+		                </thead>
+		                <tbody>
+		                    <!-- Historik laddas här via JS -->
+		                </tbody>
+		            </table>
+		        </div>
+
+		        <!-- Kontrollknappar för historik -->
+		        <div class="history-controls">
+		            <button onclick="exportToCSV()" class="export-btn">Exportera till CSV (Excel)</button>
+		            <button onclick="clearHistory()" class="clear-btn">Rensa historik</button>
+		        </div>
+		    </div>
+		</div>
+		<script>
+		/**
+		 * KONFIGURATION OCH DATABAS (IndexedDB)
+		 */
+		const dbName = "SpeedTestDB";
+		const storeName = "history";
+		let db;
+
+		// Initiera databasen vid sidladdning
+		const request = indexedDB.open(dbName, 1);
+
+		request.onupgradeneeded = (e) => {
+		    db = e.target.result;
+		    if (!db.objectStoreNames.contains(storeName)) {
+		        db.createObjectStore(storeName, { keyPath: "id", autoIncrement: true });
+		    }
+		};
+
+		request.onsuccess = (e) => {
+		    db = e.target.result;
+		    displayHistory(); // Ladda tabellen när DB är redo
+		};
+
+		request.onerror = (e) => console.error("IndexedDB fel:", e.target.errorCode);
+
+		/**
+		 * 1. HUVUDFUNKTION: Mät hastighet via Google API
+		 */
+		async function checkSpeed() {
+		    const targetUrl = document.getElementById('urlInput').value.trim();
+		    const renderDiv = document.getElementById('renderTID');
+		    const testBtn = document.getElementById('testBtn');
+
+		    if (!targetUrl || !targetUrl.startsWith('http')) {
+		        renderDiv.innerHTML = "⚠️ Ange en giltig URL (t.ex. https://google.com)";
+		        renderDiv.style.backgroundColor = "#fff3cd";
+		        renderDiv.style.color = "#856404";
+		        return;
+		    }
+
+		    // Uppdatera UI till laddningsläge
+		    testBtn.disabled = true;
+		    renderDiv.innerHTML = "⏳ Analyserar... (detta tar ca 15 sekunder)";
+		    renderDiv.style.backgroundColor = "#f8f9fa";
+		    renderDiv.style.color = "#666";
+
+		    // Förbered Google PageSpeed API URL
+		    const apiEndpoint = 'https://www.googleapis.com/pagespeedonline/v5/runPagespeed';
+		    const url = new URL(apiEndpoint);
+		    url.searchParams.set('url', targetUrl);
+		    // Vi lägger till kategori 'performance' för att säkerställa att vi får Lighthouse-data
+		    url.searchParams.set('category', 'performance');
+
+		    try {
+		        const response = await fetch(url);
+		        if (!response.ok) throw new Error(`HTTP Fel: ${response.status}`);
+        
+		        const json = await response.json();
+        
+		        // Hämta mätvärdet Largest Contentful Paint (LCP)
+		        const lcpMs = json.lighthouseResult.audits['largest-contentful-paint'].numericValue;
+		        const seconds = lcpMs / 1000;
+
+		        // Bestäm färgkod baserat på användarens krav
+		        let bgColor = "";
+		        if (seconds >= 2) {
+		            bgColor = "#dc3545"; // RÖD
+		        } else if (seconds >= 1) {
+		            bgColor = "#fd7e14"; // ORANGE
+		        } else {
+		            bgColor = "#28a745"; // GRÖN
+		        }
+
+		        // Uppdatera huvudresultatet
+		        renderDiv.innerHTML = `Renderingstid (LCP): ${seconds.toFixed(2)} s`;
+		        renderDiv.style.backgroundColor = bgColor;
+		        renderDiv.style.color = "white";
+		        renderDiv.style.fontWeight = "bold";
+
+		        // Spara i historiken
+		        saveToDatabase(targetUrl, seconds);
+
+		    } catch (error) {
+		        renderDiv.innerHTML = "❌ Fel: Kunde inte hämta data. Försök igen.";
+		        renderDiv.style.backgroundColor = "#f8d7da";
+		        renderDiv.style.color = "#721c24";
+		        console.error('API Error:', error);
+		    } finally {
+		        testBtn.disabled = false;
+		    }
+		}
+
+		/**
+		 * 2. DATABASHANTERING (Spara & Visa)
+		 */
+		function saveToDatabase(url, seconds) {
+		    const transaction = db.transaction([storeName], "readwrite");
+		    const store = transaction.objectStore(storeName);
+		    const entry = {
+		        url: url,
+		        seconds: seconds,
+		        timestamp: new Date().toLocaleString('sv-SE')
+		    };
+    
+		    store.add(entry);
+		    transaction.oncomplete = () => displayHistory();
+		}
+
+		function displayHistory() {
+		    const tbody = document.querySelector("#historyTable tbody");
+		    if (!tbody) return;
+		    tbody.innerHTML = "";
+    
+		    const transaction = db.transaction([storeName], "readonly");
+		    const store = transaction.objectStore(storeName);
+    
+		    // Öppna cursor i bakvänd ordning (senaste först)
+		    store.openCursor(null, "prev").onsuccess = (e) => {
+		        const cursor = e.target.result;
+		        if (cursor) {
+		            const { url, seconds } = cursor.value;
+		            let statusColor = seconds >= 2 ? "red" : seconds >= 1 ? "orange" : "green";
+            
+		            const row = `<tr>
+		                <td style="max-width: 200px; overflow: hidden; text-overflow: ellipsis;">${url}</td>
+		                <td>${seconds.toFixed(2)}s</td>
+		                <td><span style="height:12px; width:12px; background-color:${statusColor}; border-radius:50%; display:inline-block;"></span></td>
+		            </tr>`;
+            
+		            tbody.insertAdjacentHTML('beforeend', row);
+		            cursor.continue();
+		        }
+		    };
+		}
+
+		/**
+		 * 3. EXPORT & RENSA
+		 */
+		function exportToCSV() {
+		    const transaction = db.transaction([storeName], "readonly");
+		    const store = transaction.objectStore(storeName);
+		    const request = store.getAll();
+
+		    request.onsuccess = () => {
+		        const data = request.result;
+		        if (data.length === 0) return alert("Ingen data att exportera.");
+
+		        // Skapa CSV med BOM för att Excel ska klara ÅÄÖ
+		        let csv = "\ufeffURL;Sekunder;Datum\n";
+		        data.forEach(row => {
+		            csv += `${row.url};${row.seconds.toFixed(2)};${row.timestamp}\n`;
+		        });
+
+		        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+		        const url = URL.createObjectURL(blob);
+		        const link = document.createElement("a");
+        
+		        link.href = url;
+		        link.download = `webbanalys_${new Date().toISOString().slice(0,10)}.csv`;
+		        link.click();
+		    };
+		}
+
+		function clearHistory() {
+		    if (!confirm("Är du säker på att du vill rensa all historik?")) return;
+		    const transaction = db.transaction([storeName], "readwrite");
+		    const store = transaction.objectStore(storeName);
+		    store.clear();
+		    transaction.oncomplete = () => displayHistory();
+		}
+		</script>
+	</body>
+</html>
